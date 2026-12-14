@@ -1,0 +1,19 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+target/
+src-tauri/target/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+.alma-snapshots/
+
+# Logs & local env
+*.log
+.env
+.env.local
