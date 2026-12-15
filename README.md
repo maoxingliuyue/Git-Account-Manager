@@ -5,6 +5,13 @@
 <h1 align="center">Git Account Manager · Git 账号管理器</h1>
 
 <p align="center">
+  <a href="https://git.wuliapi.top"><img src="https://img.shields.io/badge/Website-git.wuliapi.top-d94b27?style=flat-square" alt="Website" /></a>
+  <a href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"><img src="https://img.shields.io/github/v/release/maoxingliuyue/Git-Account-Manager?style=flat-square&color=0284c7" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-15803d?style=flat-square" alt="Platform" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-3f3f46?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p align="center">
   一款基于 <b>Tauri 2 + Rust + React</b> 的跨平台桌面工具（支持 <b>macOS / Windows</b>），用于统一管理多平台 Git 身份与凭据（GitHub / GitLab / Gitee / Bitbucket / 自建仓库）。<br/>
   按<b>目录、远程 URL、单仓库</b>自动切换 <code>user.name</code>、<code>user.email</code>、<b>HTTPS 账号密码（系统凭据隔离）</b>与 <b>SSH Key</b>。
 </p>
