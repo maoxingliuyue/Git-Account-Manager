@@ -5,8 +5,9 @@ import type { ApplyPlan } from "../types";
 
 /** 轻量行级 diff；超过阈值时退化为前后对照，避免超大配置文件卡死界面 */
 function computeDiff(before: string, after: string): { t: " " | "+" | "-"; s: string }[] {
-  const a = before ? before.split("\n") : [];
-  const b = after ? after.split("\n") : [];
+  const norm = (s: string) => s.replace(/\r\n/g, "\n");
+  const a = before ? norm(before).split("\n") : [];
+  const b = after ? norm(after).split("\n") : [];
   if (a.length * b.length > 250_000) {
     return [
       ...a.map((s) => ({ t: "-" as const, s })),

@@ -1,0 +1,89 @@
+name: Release (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布版本号（留空则读取 tauri.conf.json 中的版本，例如 v0.1.0）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+            rust_target: aarch64-apple-darwin
+            label: macOS (Apple Silicon)
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+            rust_target: x86_64-apple-darwin
+            label: macOS (Intel)
+          - platform: windows-latest
+            args: ""
+            rust_target: ""
+            label: Windows (x64)
+
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run gam-core tests
+        run: cargo test -p gam-core
+
+      - name: Build and upload installers to GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ inputs.tag || 'v__VERSION__' }}
+          releaseName: "Git Account Manager v__VERSION__"
+          releaseBody: |
+            ## Git Account Manager v__VERSION__
+
+            跨平台多身份 Git 账号与凭据管理工具（支持 **macOS / Windows**）。
+
+            ### 安装包说明
+            - **macOS (Apple Silicon / M1–M4)**：`*_aarch64.dmg`
+            - **macOS (Intel)**：`*_x64.dmg`
+            - **Windows (x64 推荐)**：`*-setup.exe`（NSIS 中文安装器，无需管理员权限）或 `*.msi`
+
+            > **macOS 首次打开提示「已损坏」或「无法验证开发者」？**
+            > 因开源版本暂未购买 Apple Developer 公证，安装到「应用程序」后在终端运行一次即可：
+            > ```bash
+            > xattr -cr "/Applications/Git Account Manager.app"
+            > ```
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

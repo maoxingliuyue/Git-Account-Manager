@@ -3,7 +3,6 @@
 
 use gam_core::*;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn tmp_home(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("gam-x-{}-{}", tag, std::process::id()));
@@ -13,8 +12,9 @@ fn tmp_home(tag: &str) -> PathBuf {
 }
 
 fn git_at(home: &Path, dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new("git")
-        .env("HOME", home)
+    let mut cmd = gam_core::platform::silent_command("git");
+    gam_core::platform::apply_home_env(&mut cmd, home);
+    let out = cmd
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_SYSTEM")
@@ -206,9 +206,11 @@ fn resolver_matches_real_git_including_symlinks_https_ssh_and_gpg() {
     assert!(ssh_legacy.contains("personal.sshconfig"), "高优先级应覆盖 sshCommand，实际: {}", ssh_legacy);
     assert_eq!(ssh_gitee, "ssh", "纯 HTTPS 身份应重置 sshCommand 为默认 ssh");
 
-    // 4. 用真实 `ssh -F <personal.sshconfig> -G` 验证：github.com 只用 personal 的 key，绝不回退到 ~/.ssh/config 的旧 key
-    let ssh_g = Command::new("ssh")
-        .env("HOME", &home)
+    // 4. 用真实 `ssh -F <personal.sshconfig> -G` 验证：github.com 只用 personal 的 key，绝不回退到 ~/.ssh/config 的旧 key；
+    //    同时未托管主机 bastion.local 正常回退读取 ~/.ssh/config（且不会因 UseKeychain 等不认识的选项报错退出）
+    let mut ssh_cmd = gam_core::platform::silent_command("ssh");
+    gam_core::platform::apply_home_env(&mut ssh_cmd, &home);
+    let ssh_g = ssh_cmd
         .args([
             "-F",
             &home.join(".ssh/gam/personal.sshconfig").display().to_string(),
@@ -217,12 +219,40 @@ fn resolver_matches_real_git_including_symlinks_https_ssh_and_gpg() {
         ])
         .output()
         .expect("ssh 不可用");
+    assert!(
+        ssh_g.status.success(),
+        "ssh -G github.com 失败: {}",
+        String::from_utf8_lossy(&ssh_g.stderr)
+    );
     let ssh_g_out = String::from_utf8_lossy(&ssh_g.stdout);
     assert!(ssh_g_out.contains("identityfile /tmp/key_personal"));
     assert!(
         !ssh_g_out.contains("/tmp/old_leaked_key"),
         "绝不能串味到用户原有 ~/.ssh/config 的 github.com 密钥：\n{}",
         ssh_g_out
+    );
+
+    let mut ssh_bastion_cmd = gam_core::platform::silent_command("ssh");
+    gam_core::platform::apply_home_env(&mut ssh_bastion_cmd, &home);
+    let ssh_bastion = ssh_bastion_cmd
+        .args([
+            "-F",
+            &home.join(".ssh/gam/personal.sshconfig").display().to_string(),
+            "-G",
+            "bastion.local",
+        ])
+        .output()
+        .expect("ssh 不可用");
+    assert!(
+        ssh_bastion.status.success(),
+        "ssh -G bastion.local 失败: {}",
+        String::from_utf8_lossy(&ssh_bastion.stderr)
+    );
+    // OpenSSH 在 Unix 上解析 `~` 使用 getpwuid 而非 $HOME，在 Windows 上则读取 USERPROFILE
+    #[cfg(windows)]
+    assert!(
+        String::from_utf8_lossy(&ssh_bastion.stdout).contains("port 2222"),
+        "未托管主机应正常回退读取 ~/.ssh/config"
     );
 
     // 5. 核对嵌套规则下 HTTPS credential.<url>.username 严格隔离（同域名 github.com 两套账号互不打架）
@@ -342,6 +372,104 @@ fn ignored_repos_disappear_from_scan_but_keep_files() {
 
     assert!(root.join("ref-only").exists(), "绝不能删除磁盘文件");
     assert!(root.join("ref-only/.git").exists());
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_spaces_case_insensitive_git_and_ssh_acl_and_wincred() {
+    let home = tmp_home("win-full");
+    let repo_dir = home.join("My Work").join("Sub Repo");
+    init_repo(&home, &repo_dir);
+
+    let mut store = Store::default();
+    store.profiles.push(Profile {
+        id: "def".into(),
+        label: "默认".into(),
+        platform: Platform::Generic,
+        user_name: "Default User".into(),
+        user_email: "def@example.com".into(),
+        credentials: vec![],
+        gpg_key_id: None,
+        signing: false,
+        color: "#000".into(),
+        is_default: true,
+    });
+    store.profiles.push(Profile {
+        id: "corp".into(),
+        label: "公司".into(),
+        platform: Platform::Gitlab,
+        user_name: "Corp User".into(),
+        user_email: "corp@company.example".into(),
+        credentials: vec![],
+        gpg_key_id: None,
+        signing: false,
+        color: "#111".into(),
+        is_default: false,
+    });
+    // 故意使用全小写路径 + 反斜杠规则，验证 gitdir/i: 与 Resolver 大小写不敏感匹配
+    store.rules.push(Rule {
+        id: "r_win".into(),
+        profile_id: "corp".into(),
+        kind: RuleKind::Dir,
+        pattern: home.join("my work").display().to_string().to_lowercase(),
+        enabled: true,
+    });
+
+    Applier::apply(&store, &home, &home.join(".data")).expect("Windows apply 应成功");
+    let (ok, email) = git_at(&home, &repo_dir, &["config", "--get", "user.email"]);
+    assert!(ok && email == "corp@company.example", "实际: {:?}", email);
+    let res = Resolver::resolve(&store, &repo_dir.display().to_string());
+    assert_eq!(res.user_email, "corp@company.example");
+
+    // 验证 SSH 密钥生成 + Windows ACL 过宽检测 + 一键修复
+    let info = gam_core::ssh::generate_key(&home, "id_ed25519_wintest", "win@test")
+        .expect("生成 SSH 密钥应成功");
+    assert!(info.perms_ok, "刚生成的密钥应通过 ACL 权限检查");
+    assert!(info.public_key.as_deref().unwrap_or("").starts_with("ssh-ed25519 "));
+
+    // 故意授予 Everyone (S-1-1-0) 只读权限，检测 perms_ok 变为 false，再调用 fix_permission 恢复 true
+    let grant = gam_core::platform::silent_command("icacls")
+        .arg(&info.path)
+        .args(["/grant", "*S-1-1-0:(R)"])
+        .output()
+        .expect("icacls 应可用");
+    assert!(grant.status.success());
+    let listed_bad = gam_core::ssh::list_keys(&home);
+    let k_bad = listed_bad.iter().find(|k| k.name == "id_ed25519_wintest").unwrap();
+    assert!(!k_bad.perms_ok, "授予 Everyone 权限后应检测出 perms_ok == false");
+
+    gam_core::ssh::fix_permission(&info.path).expect("fix_permission 应成功");
+    let listed_ok = gam_core::ssh::list_keys(&home);
+    let k_ok = listed_ok.iter().find(|k| k.name == "id_ed25519_wintest").unwrap();
+    assert!(k_ok.perms_ok, "修复 ACL 后应恢复 perms_ok == true");
+
+    // 验证 Windows 凭据管理器按 (protocol, host, username) 三元组离线读写与隔离（纯假域名，清理干净；跳过无凭据服务的 CI runner）
+    if std::env::var("CI").is_err() && gam_core::credential::git_credential_helper().is_some() {
+        let host = "gam-unit-test-win.invalid";
+        let _ = gam_core::credential::delete_password("https", host, "alice");
+        let _ = gam_core::credential::delete_password("https", host, "bob");
+
+        assert!(!gam_core::credential::has_password("https", host, "alice").unwrap());
+        gam_core::credential::set_password("https", host, "alice", "secret_a").unwrap();
+        assert!(gam_core::credential::has_password("https", host, "alice").unwrap());
+        assert!(
+            !gam_core::credential::has_password("https", host, "bob").unwrap(),
+            "同域名不同用户名必须严格隔离"
+        );
+
+        gam_core::credential::set_password("https", host, "bob", "secret_b").unwrap();
+        assert!(gam_core::credential::has_password("https", host, "alice").unwrap());
+        assert!(gam_core::credential::has_password("https", host, "bob").unwrap());
+
+        gam_core::credential::delete_password("https", host, "alice").unwrap();
+        assert!(!gam_core::credential::has_password("https", host, "alice").unwrap());
+        assert!(gam_core::credential::has_password("https", host, "bob").unwrap());
+
+        gam_core::credential::delete_password("https", host, "bob").unwrap();
+        assert!(!gam_core::credential::has_password("https", host, "bob").unwrap());
+    }
 
     let _ = std::fs::remove_dir_all(&home);
 }

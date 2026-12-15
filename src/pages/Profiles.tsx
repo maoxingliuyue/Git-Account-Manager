@@ -12,7 +12,14 @@ import {
   initialOf,
   nextLayer,
 } from "../components/ui";
-import { pickFile, prettyPath } from "../lib/path";
+import {
+  credStoreName,
+  credStoreShort,
+  normPath,
+  pathTail,
+  pickFile,
+  prettyPath,
+} from "../lib/path";
 import { AUTH_LABEL, PLATFORM_DEFAULT_HOST, PLATFORM_LABEL, RULE_LABEL } from "../types";
 import type {
   AuthKind,
@@ -51,7 +58,7 @@ const blank = (): Profile => ({
 
 function credBrief(c: Credential, home: string): string {
   if (c.auth === "ssh") {
-    const key = c.key_path ? prettyPath(c.key_path, home).split("/").pop() : "未选私钥";
+    const key = c.key_path ? pathTail(prettyPath(c.key_path, home), 1) : "未选私钥";
     const port = c.port ? `:${c.port}` : "";
     return `${c.host || "未填主机"}${port} · ${key}`;
   }
@@ -62,6 +69,7 @@ export default function Profiles({
   store,
   keys,
   home,
+  platform,
   refresh,
   toast,
   createTick = 0,
@@ -69,6 +77,7 @@ export default function Profiles({
   store: Store;
   keys: KeyInfo[];
   home: string;
+  platform: string;
   refresh: () => void;
   toast: (m: string) => void;
   createTick?: number;
@@ -77,12 +86,17 @@ export default function Profiles({
   const [detail, setDetail] = useState<string | null>(null);
   const [preview, setPreview] = useState<ProfilePreview | null>(null);
   const [previewTab, setPreviewTab] = useState<"git" | "ssh">("git");
+  const [shellTab, setShellTab] = useState<"powershell" | "bash">(() =>
+    platform === "windows" ? "powershell" : "bash"
+  );
   const [confirmDel, setConfirmDel] = useState<Profile | null>(null);
   const [testingIdx, setTestingIdx] = useState<number | null>(null);
   const [kcStatus, setKcStatus] = useState<Record<string, boolean | null>>({});
   const [kcModal, setKcModal] = useState<{ cred: Credential; password: string } | null>(null);
   const [kcBusy, setKcBusy] = useState(false);
   const [drawerZ] = useState(() => nextLayer());
+  const storeName = credStoreName(platform);
+  const storeShort = credStoreShort(platform);
 
   useEffect(() => {
     if (createTick > 0) setEditing(blank());
@@ -158,9 +172,13 @@ export default function Profiles({
     try {
       const has = await api.checkKeychainPassword(c.auth, c.host, c.username);
       setKcStatus((s) => ({ ...s, [k]: has }));
-      toast(has ? `钥匙串已保存 ${c.username}@${c.host} 的密码` : "钥匙串里尚未保存该账号的密码");
+      toast(
+        has
+          ? `${storeShort}已保存 ${c.username}@${c.host} 的密码`
+          : `${storeShort}里尚未保存该账号的密码`
+      );
     } catch (e) {
-      toast("检查钥匙串失败：" + errText(e));
+      toast(`检查${storeShort}失败：` + errText(e));
     }
   };
 
@@ -173,7 +191,7 @@ export default function Profiles({
       const k = `${cred.auth}://${cred.host}#${cred.username}`;
       setKcStatus((s) => ({ ...s, [k]: true }));
       setKcModal(null);
-      toast(`已安全存入系统钥匙串（${cred.username} @ ${cred.host}）`);
+      toast(`已安全存入${storeShort}（${cred.username} @ ${cred.host}）`);
     } catch (e) {
       toast("保存失败：" + errText(e));
     } finally {
@@ -186,7 +204,7 @@ export default function Profiles({
       await api.deleteKeychainPassword(c.auth, c.host, c.username);
       const k = `${c.auth}://${c.host}#${c.username}`;
       setKcStatus((s) => ({ ...s, [k]: false }));
-      toast(`已从系统钥匙串移除 ${c.username} 的密码`);
+      toast(`已从${storeShort}移除 ${c.username} 的密码`);
     } catch (e) {
       toast("清除失败：" + errText(e));
     }
@@ -249,7 +267,7 @@ export default function Profiles({
       {store.profiles.length === 0 && (
         <div className="card empty">
           <b>还没有任何身份</b>
-          <div>创建一个身份：填写署名信息，并挂载 HTTPS 账号（系统钥匙串隔离）或 SSH Key。</div>
+          <div>创建一个身份：填写署名信息，并挂载 HTTPS 账号（{storeShort}隔离）或 SSH Key。</div>
           <div style={{ marginTop: 14 }}>
             <Btn kind="primary" onClick={() => setEditing(blank())}>
               新建身份
@@ -304,7 +322,9 @@ export default function Profiles({
                   {p.credentials.map((c, idx) => {
                     const kcKey = `${c.auth}://${c.host}#${c.username}`;
                     const hasPw = kcStatus[kcKey];
-                    const matchedKey = keys.find((k) => k.path === c.key_path);
+                    const matchedKey = keys.find(
+                      (k) => normPath(k.path, home) === normPath(c.key_path, home)
+                    );
                     return (
                       <div className="cred-box" key={idx}>
                         <div className="cred-box-head">
@@ -338,7 +358,7 @@ export default function Profiles({
                           ) : (
                             hasPw !== undefined && (
                               <Badge cls={hasPw ? "ok" : "warn"}>
-                                {hasPw ? "钥匙串已有密码" : "未存密码"}
+                                {hasPw ? "已存密码" : "未存密码"}
                               </Badge>
                             )
                           )}
@@ -369,7 +389,7 @@ export default function Profiles({
                                 disabled={!c.host || !c.username}
                                 onClick={() => checkKeychain(c)}
                               >
-                                检查钥匙串
+                                检查凭据状态
                               </Btn>
                               <Btn
                                 size="sm"
@@ -460,29 +480,45 @@ export default function Profiles({
               </div>
 
               <div>
-                <SectionTitle
-                  right={
-                    <Btn
-                      size="sm"
-                      kind="ghost"
-                      onClick={() =>
-                        copyText(
-                          `export GIT_AUTHOR_NAME="${p.user_name}"\nexport GIT_AUTHOR_EMAIL="${p.user_email}"\nexport GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"\nexport GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`,
-                          toast,
-                          "已复制临时切换命令"
-                        )
-                      }
-                    >
-                      <Icon name="copy" size={12} /> 复制
-                    </Btn>
-                  }
-                >
-                  临时切换（仅当前终端会话）
-                </SectionTitle>
-                <div className="code">{`export GIT_AUTHOR_NAME="${p.user_name}"
-export GIT_AUTHOR_EMAIL="${p.user_email}"
-export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
-export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`}</div>
+                {(() => {
+                  const psCmd = `$env:GIT_AUTHOR_NAME="${p.user_name}"\n$env:GIT_AUTHOR_EMAIL="${p.user_email}"\n$env:GIT_COMMITTER_NAME=$env:GIT_AUTHOR_NAME\n$env:GIT_COMMITTER_EMAIL=$env:GIT_AUTHOR_EMAIL`;
+                  const shCmd = `export GIT_AUTHOR_NAME="${p.user_name}"\nexport GIT_AUTHOR_EMAIL="${p.user_email}"\nexport GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"\nexport GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`;
+                  const activeCmd = shellTab === "powershell" ? psCmd : shCmd;
+                  return (
+                    <>
+                      <SectionTitle
+                        right={
+                          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                            <div className="seg">
+                              <button
+                                className={shellTab === "powershell" ? "active" : ""}
+                                onClick={() => setShellTab("powershell")}
+                              >
+                                PowerShell
+                              </button>
+                              <button
+                                className={shellTab === "bash" ? "active" : ""}
+                                onClick={() => setShellTab("bash")}
+                              >
+                                Bash
+                              </button>
+                            </div>
+                            <Btn
+                              size="sm"
+                              kind="ghost"
+                              onClick={() => copyText(activeCmd, toast, "已复制临时切换命令")}
+                            >
+                              <Icon name="copy" size={12} /> 复制
+                            </Btn>
+                          </div>
+                        }
+                      >
+                        临时切换（仅当前终端会话）
+                      </SectionTitle>
+                      <div className="code">{activeCmd}</div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
@@ -524,6 +560,7 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`}</div>
           store={store}
           keys={keys}
           home={home}
+          platform={platform}
           toast={toast}
           onKeysChanged={refresh}
           onClose={() => setEditing(null)}
@@ -533,7 +570,7 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`}</div>
 
       {kcModal && (
         <Modal
-          title="存入系统钥匙串（不存明文文件）"
+          title={`存入${storeShort}（不存明文文件）`}
           width={460}
           onClose={() => setKcModal(null)}
           footer={
@@ -544,7 +581,7 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`}</div>
                 disabled={!kcModal.password || kcBusy}
                 onClick={saveKeychain}
               >
-                {kcBusy ? <span className="spin" /> : "存入钥匙串"}
+                {kcBusy ? <span className="spin" /> : "安全存入"}
               </Btn>
             </>
           }
@@ -552,7 +589,7 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"`}</div>
           <div className="form">
             <div className="verdict ok">
               <div>
-                将写入 macOS 钥匙串三元组：
+                将写入{storeName}三元组：
                 <span className="mono" style={{ display: "block", marginTop: 4 }}>
                   {kcModal.cred.auth}://{kcModal.cred.host} · 账号 {kcModal.cred.username}
                 </span>
@@ -606,6 +643,7 @@ function ProfileForm({
   store,
   keys,
   home,
+  platform,
   toast,
   onKeysChanged,
   onClose,
@@ -615,11 +653,14 @@ function ProfileForm({
   store: Store;
   keys: KeyInfo[];
   home: string;
+  platform: string;
   toast: (m: string) => void;
   onKeysChanged: () => void;
   onClose: () => void;
   onSave: (p: Profile) => void;
 }) {
+  const storeName = credStoreName(platform);
+  const storeShort = credStoreShort(platform);
   const [p, setP] = useState<Profile>(initial);
   const [genTargetIdx, setGenTargetIdx] = useState<number | null>(null);
   const [genName, setGenName] = useState("id_ed25519_custom");
@@ -848,7 +889,10 @@ function ProfileForm({
                             <select
                               className="inp"
                               style={{ flex: 1, minWidth: 0 }}
-                              value={c.key_path}
+                              value={
+                                keys.find((k) => normPath(k.path, home) === normPath(c.key_path, home))
+                                  ?.path ?? c.key_path
+                              }
                               onChange={(e) => setCred(i, { key_path: e.target.value })}
                             >
                               <option value="">选择 ~/.ssh 私钥…</option>
@@ -857,9 +901,12 @@ function ProfileForm({
                                   {k.name} {k.in_agent ? "·已入 agent" : ""}
                                 </option>
                               ))}
-                              {c.key_path && !keys.some((k) => k.path === c.key_path) && (
-                                <option value={c.key_path}>{prettyPath(c.key_path, home)}</option>
-                              )}
+                              {c.key_path &&
+                                !keys.some(
+                                  (k) => normPath(k.path, home) === normPath(c.key_path, home)
+                                ) && (
+                                  <option value={c.key_path}>{prettyPath(c.key_path, home)}</option>
+                                )}
                             </select>
                             <Btn
                               size="sm"
@@ -922,13 +969,13 @@ function ProfileForm({
                           <input
                             className="inp mono"
                             value={c.username}
-                            placeholder="用于区分系统钥匙串密码"
+                            placeholder={`用于区分${storeShort}密码`}
                             onChange={(e) => setCred(i, { username: e.target.value })}
                           />
                         </Field>
                       </div>
                       <div className="hint">
-                        保存后可在身份详情抽屉里把密码/Token 存入 macOS 系统钥匙串（按{" "}
+                        保存后可在身份详情抽屉里把密码/Token 存入 {storeName}（按{" "}
                         <span className="mono">
                           {c.auth}://{c.host || "host"} + {c.username || "用户名"}
                         </span>{" "}
@@ -987,7 +1034,9 @@ function ProfileForm({
               />
             </Field>
             <div className="hint">
-              将执行 <span className="mono">ssh-keygen -t ed25519</span> 生成密钥并将权限设为 600，生成后自动复制公钥供粘贴到 GitHub / GitLab / Gitee。
+              将执行 <span className="mono">ssh-keygen -t ed25519</span> 生成密钥并
+              {platform === "windows" ? "自动收紧 NTFS 访问权限" : "将权限设为 600"}
+              ，生成后自动复制公钥供粘贴到 GitHub / GitLab / Gitee。
             </div>
           </div>
         </Modal>

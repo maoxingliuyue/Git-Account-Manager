@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Git Account Manager · 跨平台多身份 Git 账号与凭据管理器</title>
+  <meta
+    name="description"
+    content="开源免费的 macOS & Windows 桌面工具，基于 Tauri 2 + Rust。按目录、远程 URL、单仓库自动切换 Git 署名、HTTPS 系统凭据与 SSH Key，不拦截 git 命令，关掉 App 永久生效。"
+  />
+  <meta property="og:title" content="Git Account Manager · 多身份 Git 账号与凭据管理器" />
+  <meta
+    property="og:description"
+    content="不拦截 git 命令、不依赖后台常驻进程 —— 可视化编排 Git 原生配置，支持 macOS 与 Windows。"
+  />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-aurora" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="/favicon.svg" alt="Git Account Manager" />
+        <span class="brand-name">Git Account Manager</span>
+        <span class="ver-pill" id="nav-version">v0.1.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">核心特性</a>
+        <a href="#how-it-works">工作原理</a>
+        <a href="#playground">路由预演</a>
+        <a href="#download">下载安装</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+
+      <div class="nav-right">
+        <button class="icon-btn" id="theme-toggle" type="button" title="切换浅色 / 深色模式">
+          <span id="theme-icon">◐</span>
+          <span id="theme-label">外观</span>
+        </button>
+        <a
+          class="icon-btn"
+          href="https://github.com/maoxingliuyue/Git-Account-Manager"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+          </svg>
+          <span>GitHub</span>
+          <span class="mono" id="gh-stars" style="font-size: 11.5px; opacity: 0.8"></span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          <span>开源免费 · Tauri 2 + Rust 原生构建 · 支持 macOS &amp; Windows</span>
+        </div>
+
+        <h1>
+          多账号 Git 身份与凭据，<br />
+          <span class="hl">一次编排，永久自动切换</span>
+        </h1>
+
+        <p class="hero-sub">
+          不拦截 <code>git</code> 命令、不依赖后台常驻进程 —— 可视化管理
+          <code>user.name</code> / <code>user.email</code>、HTTPS 系统凭据三元组隔离与独立
+          SSH Key，关闭 App 后终端与任意 IDE 照常生效。
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn primary" id="hero-primary-dl" href="#download">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+              <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <span id="hero-primary-label">下载安装包</span>
+          </a>
+          <a class="btn" href="#download">查看全部平台版本</a>
+          <a
+            class="btn"
+            href="https://github.com/maoxingliuyue/Git-Account-Manager"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            浏览 GitHub 源码 →
+          </a>
+        </div>
+
+        <div class="hero-meta">
+          <span>✓ macOS 13+ (Apple Silicon / Intel)</span>
+          <span>✓ Windows 10 / 11 (x64)</span>
+          <span>✓ MIT 开源协议 · 零遥测零云上传</span>
+        </div>
+
+        <!-- 交互式 App 窗口预览 -->
+        <div class="showcase-wrap">
+          <div class="theme-bar">
+            <span class="theme-bar-label">交互预览 · 体验 App 内置配色主题与核心视图</span>
+            <div class="pill-group" id="pv-theme-picker" role="tablist" aria-label="主题预览">
+              <button class="active" data-pv-theme="glass" type="button">液态玻璃</button>
+              <button data-pv-theme="ember" type="button">暖瓷陶红</button>
+              <button data-pv-theme="cobalt" type="button">冷雾钴蓝</button>
+              <button data-pv-theme="pine" type="button">松烟墨绿</button>
+            </div>
+          </div>
+
+          <div class="app-window" id="app-window" data-preview-theme="glass">
+            <div class="win-bar">
+              <div class="win-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="win-title">Git 账号管理器 · 原生桌面界面预览</div>
+              <div class="win-os-badge" id="pv-os-badge">macOS / Windows</div>
+            </div>
+            <div class="win-body">
+              <aside class="win-side" id="pv-nav">
+                <button class="win-nav-item active" data-tab="profiles" type="button">
+                  <span>身份与凭据</span><span class="cnt">3</span>
+                </button>
+                <button class="win-nav-item" data-tab="rules" type="button">
+                  <span>绑定规则</span><span class="cnt">4</span>
+                </button>
+                <button class="win-nav-item" data-tab="repos" type="button">
+                  <span>仓库体检</span><span class="cnt">18</span>
+                </button>
+                <button class="win-nav-item" data-tab="diff" type="button">
+                  <span>安全写盘 Diff</span><span class="cnt">OK</span>
+                </button>
+              </aside>
+              <div class="win-main" id="pv-content"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="sec" id="features">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Core Features</div>
+          <h2>彻底终结多账号 Git 的四大经典痛点</h2>
+          <p>同一台开发机同时跑公司内网仓库与个人开源项目，不再署名串味、密码打架或 SSH 权限报错。</p>
+        </div>
+
+        <div class="feat-grid">
+          <article class="glass-card">
+            <div class="feat-ico">⇄</div>
+            <h3>1:N 混合凭据（HTTPS + SSH）</h3>
+            <p>
+              一个身份可同时挂载 GitHub、GitLab、Gitee、Bitbucket 或自建内网主机的多条凭据，支持自定义端口与
+              GPG 独立提交签名开关，嵌套规则下绝不泄漏。
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="feat-ico sky">⌘</div>
+            <h3>系统凭据三元组严格隔离</h3>
+            <p>
+              写入 <code>[credential "&lt;proto&gt;://&lt;host&gt;"] username</code>，macOS 配合
+              <code>osxkeychain</code>、Windows 配合凭据管理器（GCM）按
+              <strong>(协议, 主机, 用户名)</strong> 隔离，绝不落任何明文密码。
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="feat-ico ok">⚷</div>
+            <h3>独立 SSH 配置，零串味</h3>
+            <p>
+              为每个身份生成专属 <code>~/.ssh/gam/&lt;id&gt;.sshconfig</code> 并通过
+              <code>core.sshCommand</code> 加载，配合 <code>Match !host ... Include</code> 保护原有
+              <code>~/.ssh/config</code>，内置 ED25519 生成、直连测试与权限修复。
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="feat-ico">☰</div>
+            <h3>三类规则，所见即所得</h3>
+            <p>
+              支持<strong>目录规则</strong>（Windows 自动采用大小写不敏感 <code>gitdir/i:</code>）、<strong>远程
+              URL 规则</strong>（<code>hasconfig:remote.*.url</code>）与<strong>单仓库置顶覆盖</strong>。列表越靠上越优先，写盘自动逆序。
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="feat-ico sky">◎</div>
+            <h3>并发仓库体检与一键修正</h3>
+            <p>
+              多线程并发扫描本地仓库，直接调用真实 <code>git config --show-scope --show-origin</code>
+              取证，自动揪出 <code>.git/config</code> 本地硬覆盖与 HTTPS/SSH 协议错配，一键批量修复。
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="feat-ico ok">↺</div>
+            <h3>受控区块写盘 + 20 份历史回滚</h3>
+            <p>
+              只修改 <code>BEGIN / END</code> 之间的受控区块，区块外手写配置逐字节保留。每次应用前展示全文件行级
+              Diff，采用 <code>fsync + rename</code> 原子写 + 真实 <code>git</code> 语法校验，失败自动回滚。
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works -->
+    <section class="sec" id="how-it-works">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Native Architecture</div>
+          <h2>零后台常驻 · 100% 编排 Git 与 OpenSSH 原生能力</h2>
+          <p>所有配置均为人类可读的原生文本文件，卸载或关闭 App 后依然稳定工作，并有真实 git 对照测试兜底。</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="code-card">
+            <div class="code-bar">
+              <span>~/.gitconfig（受控区块）→ ~/.gitconfig.d/ &amp; ~/.ssh/gam/</span>
+              <span>Native Git</span>
+            </div>
+            <pre class="code-body"><span class="c-cm"># >>> git-account-manager (managed) >>></span>
+<span class="c-sec">[include]</span>
+	<span class="c-key">path</span> = ~/.gitconfig.d/personal.gitconfig
+<span class="c-sec">[includeIf "hasconfig:remote.*.url:https://github.com/**"]</span>
+	<span class="c-key">path</span> = ~/.gitconfig.d/personal.gitconfig
+<span class="c-sec">[includeIf "gitdir/i:D:/work/"]</span>
+	<span class="c-key">path</span> = ~/.gitconfig.d/company.gitconfig
+<span class="c-cm"># <<< git-account-manager (managed) <<<</span>
+
+<span class="c-cm"># ~/.gitconfig.d/company.gitconfig</span>
+<span class="c-sec">[user]</span>
+	<span class="c-key">name</span> = Zhang Work
+	<span class="c-key">email</span> = zhang@company.com
+<span class="c-sec">[core]</span>
+	<span class="c-key">sshCommand</span> = <span class="c-ok">ssh -F "$HOME/.ssh/gam/company.sshconfig"</span>
+<span class="c-sec">[credential "https://git.company.com"]</span>
+	<span class="c-key">username</span> = zhang_work</pre>
+          </div>
+
+          <div class="platform-stack">
+            <div class="plat-card">
+              <h3><span></span> macOS 原生深度适配</h3>
+              <ul>
+                <li>自动解析 <code>/var</code> → <code>/private/var</code> 及外置盘软链接路径</li>
+                <li>直连系统钥匙串 <code>osxkeychain</code>，密码零明文落盘</li>
+                <li>自动写入 <code>UseKeychain yes</code> 与私钥 <code>600</code> 权限检查修复</li>
+                <li>透明标题栏 + Apple Silicon / Intel 双架构原生编译</li>
+              </ul>
+            </div>
+            <div class="plat-card">
+              <h3><span>⊞</span> Windows 10 / 11 深度适配</h3>
+              <ul>
+                <li>生成大小写不敏感 <code>gitdir/i:</code>，自动规范反斜杠与 8.3 短路径</li>
+                <li>离线直查 Windows 凭据管理器（GCM），无弹窗、零网络探测</li>
+                <li>通过 Win32 SDDL 检查私钥 NTFS ACL 并通过 SID 一键收紧权限</li>
+                <li>所有 <code>git</code> / <code>ssh</code> 子进程静默运行，绝不闪黑窗，标题栏同步深浅色</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Resolver Playground -->
+    <section class="sec" id="playground">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Interactive Dry-Run</div>
+          <h2>提交或克隆前，先在线预演身份路由</h2>
+          <p>输入任意本地路径（支持 macOS / Windows 风格）或 remote URL，实时观察规则优先级评估过程。</p>
+        </div>
+
+        <div class="demo-shell">
+          <div class="demo-input-row">
+            <input
+              id="demo-input"
+              class="demo-input"
+              type="text"
+              value="D:\work\payment-service"
+              placeholder="输入目录路径或 remote URL，如 D:\work\api 或 https://github.com/my-org/repo.git"
+            />
+            <button id="demo-run" class="btn ink" type="button" style="height: 42px">解析</button>
+          </div>
+
+          <div class="demo-presets" id="demo-presets">
+            <button class="preset-btn" data-val="D:\work\payment-service" type="button">Windows 公司目录</button>
+            <button class="preset-btn" data-val="D:\work\legacy-oss" type="button">单仓库置顶例外</button>
+            <button class="preset-btn" data-val="~/personal/blog" type="button">macOS 个人目录</button>
+            <button class="preset-btn" data-val="https://github.com/acme-corp/web.git" type="button">HTTPS URL 规则</button>
+            <button class="preset-btn" data-val="C:\tmp\scratch" type="button">未命中 → 默认兜底</button>
+          </div>
+
+          <div class="demo-cols">
+            <div class="demo-panel">
+              <h4>规则优先级评估（从上到下，首个命中胜出）</h4>
+              <div id="demo-rules"></div>
+            </div>
+            <div class="demo-panel">
+              <h4>最终生效的 Git 身份与凭据</h4>
+              <div id="demo-result" class="kv-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download Section -->
+    <section class="sec" id="download">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Download</div>
+          <h2>下载 Git Account Manager</h2>
+          <p>由 GitHub Actions 官方云端构建并自动发布到 GitHub Releases，所有安装包开源可溯源。</p>
+        </div>
+
+        <div class="dl-banner">
+          <div>
+            <strong id="dl-release-title">最新版本：v0.1.0</strong>
+            <span id="dl-release-status" class="mono" style="margin-left: 10px; font-size: 12px; color: var(--muted)">
+              正在同步 GitHub Releases…
+            </span>
+          </div>
+          <a
+            id="dl-all-link"
+            class="btn sm"
+            href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            打开 GitHub Releases →
+          </a>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card" id="card-win">
+            <span class="dl-rec-badge" id="rec-win" style="display: none">当前系统推荐</span>
+            <h3>Windows (x64)</h3>
+            <p class="dl-sub">支持 Windows 10 / 11，内置中文 NSIS 安装向导（无需管理员权限）及 MSI 包。</p>
+            <div class="dl-meta" id="meta-win">检测最新 Windows 安装包中…</div>
+            <div class="dl-actions">
+              <a
+                class="btn primary"
+                id="btn-win-exe"
+                href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                下载安装程序 (.exe)
+              </a>
+              <a
+                class="btn sm"
+                id="btn-win-msi"
+                href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                企业部署包 (.msi)
+              </a>
+            </div>
+          </div>
+
+          <div class="dl-card" id="card-mac-arm">
+            <span class="dl-rec-badge" id="rec-mac" style="display: none">当前系统推荐</span>
+            <h3>macOS · Apple Silicon</h3>
+            <p class="dl-sub">原生适配 M1 / M2 / M3 / M4 芯片，macOS 13 Ventura 及以上版本。</p>
+            <div class="dl-meta" id="meta-mac-arm">检测最新 Apple Silicon 镜像中…</div>
+            <div class="dl-actions">
+              <a
+                class="btn primary"
+                id="btn-mac-arm"
+                href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                下载 Apple Silicon (.dmg)
+              </a>
+            </div>
+          </div>
+
+          <div class="dl-card" id="card-mac-intel">
+            <h3>macOS · Intel</h3>
+            <p class="dl-sub">适配 Intel x86_64 Mac 机型，macOS 13 Ventura 及以上版本。</p>
+            <div class="dl-meta" id="meta-mac-intel">检测最新 Intel 镜像中…</div>
+            <div class="dl-actions">
+              <a
+                class="btn"
+                id="btn-mac-intel"
+                href="https://github.com/maoxingliuyue/Git-Account-Manager/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                下载 Intel Mac (.dmg)
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="sec" id="faq">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">FAQ</div>
+          <h2>常见问题</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>关闭或退出 App 后，多账号自动切换还能生效吗？</summary>
+            <div class="faq-body">
+              完全生效。Git Account Manager 不做任何后台常驻守护，也不代理 <code>git</code> 命令，而是直接生成标准的
+              <code>~/.gitconfig</code>（<code>includeIf</code>）、<code>~/.gitconfig.d/*.gitconfig</code> 与
+              <code>~/.ssh/gam/*.sshconfig</code>。退出 App 后，终端、VS Code、JetBrains IDE、Cursor 等所有工具均照常自动切换。
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>会不会覆盖我原来手写的 ~/.gitconfig 或 ~/.ssh/config？</summary>
+            <div class="faq-body">
+              不会。写入 <code>~/.gitconfig</code> 时仅替换 <code># &gt;&gt;&gt; git-account-manager (managed) &gt;&gt;&gt;</code>
+              标记之间的受控区块，区块外所有别名、代理、注释逐字节保留；SSH 配置则写在独立目录 <code>~/.ssh/gam/</code>，绝不污染原有
+              <code>~/.ssh/config</code>。每次写盘前还会自动备份（保留最近 20 份），支持设置页一键回滚。
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>macOS 首次打开提示「已损坏」或「无法验证开发者」怎么办？</summary>
+            <div class="faq-body">
+              开源版本尚未购置 Apple Developer 商业公证证书，macOS Gatekeeper 会对直接下载的未公证应用加上隔离标记。将应用拖入「应用程序」后，在终端执行下面这行命令即可正常打开：
+              <div class="cmd-copy">
+                <code>xattr -cr "/Applications/Git Account Manager.app"</code>
+                <button type="button" data-copy='xattr -cr "/Applications/Git Account Manager.app"'>复制</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Windows 上同平台（如 GitHub）配多个 HTTPS 账号会互相覆盖密码吗？</summary>
+            <div class="faq-body">
+              不会。App 会为每个身份生成 <code>[credential "https://github.com"] username = &lt;账号名&gt;</code>，配合
+              Git for Windows 自带的 Git Credential Manager（<code>credential.helper = manager</code>），Windows 凭据管理器会按
+              <strong>(协议, 主机, 用户名)</strong> 三元组分别保存每个账号的密码或 Personal Access Token，互不干扰。
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>我的 SSH 私钥和密码/Token 会上传到任何服务器吗？</summary>
+            <div class="faq-body">
+              绝不上传。App 为 100% 本地桌面软件，私钥始终留在 <code>~/.ssh</code>（只读公钥与指纹），HTTPS 密码直接存入本机
+              macOS 钥匙串或 Windows 凭据管理器；导出的 JSON 备份也只包含身份名称、邮箱与规则路径，不含任何密钥或密码。
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div style="display: flex; align-items: center; gap: 10px">
+        <img src="/favicon.svg" alt="" width="22" height="22" style="border-radius: 5px" />
+        <span><strong>Git Account Manager</strong> · MIT License · Tauri 2 + Rust + React</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/maoxingliuyue/Git-Account-Manager" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <a href="https://github.com/maoxingliuyue/Git-Account-Manager/releases" target="_blank" rel="noopener noreferrer">历史版本</a>
+        <a href="https://github.com/maoxingliuyue/Git-Account-Manager/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

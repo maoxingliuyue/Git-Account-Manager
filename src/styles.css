@@ -3,6 +3,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: light;
   --bg: #f6f6f3;
   --bg-deep: #ededeb;
   --side: #efefe9;
@@ -42,11 +43,12 @@
   --shadow: 0 1px 2px rgba(20, 20, 19, 0.04), 0 8px 24px -16px rgba(20, 20, 19, 0.16);
   --shadow-lg: 0 24px 64px -24px rgba(20, 20, 19, 0.28), 0 4px 16px -6px rgba(20, 20, 19, 0.08);
   --r: 12px;
-  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mono: "SF Mono", "Cascadia Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /* ---------- 暗色基底（由 data-mode="dark" 控制） ---------- */
 :root[data-mode="dark"] {
+  color-scheme: dark;
   --bg: #111113;
   --bg-deep: #0b0b0d;
   --side: #161619;
@@ -461,7 +463,7 @@ html.theme-switching *::after {
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #root { height: 100%; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
   background: var(--bg);
   color: var(--fg);
   font-size: 13.5px;
@@ -1315,6 +1317,10 @@ select.inp {
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23787872' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
   background-repeat: no-repeat;
   background-position: right 10px center;
+}
+select.inp option {
+  background-color: var(--panel-solid);
+  color: var(--fg);
 }
 .field select.inp, .form-row select.inp { width: 100%; }
 .btn.field-btn { height: 32px; padding: 0 12px; flex: none; border-radius: 8px; }

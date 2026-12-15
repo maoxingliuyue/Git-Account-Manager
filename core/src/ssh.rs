@@ -1,10 +1,10 @@
 //! SSH Key 发现、生成与直连测试。**只读指纹与公钥，绝不复制或上传私钥。**
 
+use crate::platform;
 use serde::Serialize;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct KeyInfo {
@@ -18,7 +18,10 @@ pub struct KeyInfo {
 }
 
 fn key_fingerprint_and_kind(target: &Path) -> (String, String) {
-    let out = Command::new("ssh-keygen").arg("-lf").arg(target).output();
+    let out = platform::silent_command("ssh-keygen")
+        .arg("-lf")
+        .arg(target)
+        .output();
     if let Ok(o) = out {
         if o.status.success() {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -59,7 +62,7 @@ fn looks_like_private_key(p: &Path) -> bool {
 }
 
 fn agent_fingerprints() -> Vec<String> {
-    let out = Command::new("ssh-add").arg("-l").output();
+    let out = platform::silent_command("ssh-add").arg("-l").output();
     match out {
         Ok(o) => String::from_utf8_lossy(&o.stdout)
             .lines()
@@ -76,7 +79,209 @@ fn perms_ok(p: &Path) -> bool {
         .map(|m| m.permissions().mode() & 0o077 == 0)
         .unwrap_or(false)
 }
-#[cfg(not(unix))]
+
+#[cfg(windows)]
+mod win_acl {
+    use crate::platform;
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    const SE_FILE_OBJECT: u32 = 1;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const SDDL_REVISION_1: u32 = 1;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn GetNamedSecurityInfoW(
+            object_name: *const u16,
+            object_type: u32,
+            security_info: u32,
+            ppsid_owner: *mut *mut c_void,
+            ppsid_group: *mut *mut c_void,
+            pp_dacl: *mut *mut c_void,
+            pp_sacl: *mut *mut c_void,
+            pp_security_descriptor: *mut *mut c_void,
+        ) -> u32;
+
+        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            security_descriptor: *const c_void,
+            requested_string_sd_revision: u32,
+            security_information: u32,
+            string_security_descriptor: *mut *mut u16,
+            string_security_descriptor_len: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    fn read_sddl(path: &Path) -> Option<String> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+
+        let mut sd: *mut c_void = std::ptr::null_mut();
+        let sec_info = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                sec_info,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if rc != 0 || sd.is_null() {
+            return None;
+        }
+
+        let mut sddl_ptr: *mut u16 = std::ptr::null_mut();
+        let mut sddl_len: u32 = 0;
+        let ok = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                SDDL_REVISION_1,
+                sec_info,
+                &mut sddl_ptr,
+                &mut sddl_len,
+            )
+        };
+        unsafe {
+            LocalFree(sd);
+        }
+        if ok == 0 || sddl_ptr.is_null() {
+            return None;
+        }
+
+        let sddl = unsafe {
+            let slice = std::slice::from_raw_parts(sddl_ptr, sddl_len as usize);
+            let s = String::from_utf16_lossy(slice);
+            LocalFree(sddl_ptr as *mut c_void);
+            s.trim_end_matches('\0').to_string()
+        };
+        Some(sddl)
+    }
+
+    /// 检查私钥 NTFS ACL：与 OpenSSH for Windows 规则对齐，仅允许 Owner、SYSTEM (SY) 和 Administrators (BA)
+    pub fn perms_ok(path: &Path) -> bool {
+        let Some(sddl) = read_sddl(path) else {
+            return true;
+        };
+
+        let owner_sid = sddl.strip_prefix("O:").map(|rest| {
+            let end = rest
+                .find("G:")
+                .or_else(|| rest.find("D:"))
+                .or_else(|| rest.find("S:"))
+                .unwrap_or(rest.len());
+            &rest[..end]
+        });
+
+        let Some(dacl_idx) = sddl.find("D:") else {
+            return true;
+        };
+        let dacl_part = &sddl[dacl_idx + 2..];
+        let dacl_end = dacl_part.find("S:").unwrap_or(dacl_part.len());
+        let dacl = &dacl_part[..dacl_end];
+
+        let mut rest = dacl;
+        while let Some(open) = rest.find('(') {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find(')') else {
+                break;
+            };
+            let ace = &after_open[..close];
+            let fields: Vec<&str> = ace.split(';').collect();
+            if fields.len() >= 6 && fields[0] == "A" {
+                let sid = fields[5];
+                let allowed = sid == "SY"
+                    || sid == "S-1-5-18"
+                    || sid == "BA"
+                    || sid == "S-1-5-32-544"
+                    || owner_sid.map(|o| o == sid).unwrap_or(false);
+                if !allowed {
+                    return false;
+                }
+            }
+            rest = &after_open[close + 1..];
+        }
+        true
+    }
+
+    fn current_user_sid() -> Option<String> {
+        let out = platform::silent_command("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let line = String::from_utf8_lossy(&out.stdout);
+        // 格式："desktop\user","S-1-5-21-..."
+        let sid = line.trim().rsplit(',').next()?.trim().trim_matches('"');
+        if sid.starts_with("S-1-") {
+            Some(sid.to_string())
+        } else {
+            None
+        }
+    }
+
+    pub fn fix_permission(path: &Path) -> Result<(), String> {
+        if !path.exists() {
+            return Err(format!("私钥文件不存在：{}", path.display()));
+        }
+        let user_grant = if let Some(sid) = current_user_sid() {
+            format!("*{}:(F)", sid)
+        } else if let Ok(user) = std::env::var("USERNAME") {
+            format!("{}:(F)", user)
+        } else {
+            return Err("无法确定当前 Windows 用户身份".into());
+        };
+
+        // 先 /reset 清掉所有显式挂载的宽泛 ACE（如 Everyone / Users），再关闭继承并仅授予本人、SYSTEM、Administrators
+        let _ = platform::silent_command("icacls")
+            .arg(path)
+            .arg("/reset")
+            .output();
+
+        let out = platform::silent_command("icacls")
+            .arg(path)
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                &user_grant,
+                "/grant:r",
+                "*S-1-5-18:(F)",
+                "/grant:r",
+                "*S-1-5-32-544:(F)",
+            ])
+            .output()
+            .map_err(|e| format!("无法执行 icacls 修复权限: {}", e))?;
+
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Err(format!(
+                "收紧私钥权限失败: {}",
+                if err.is_empty() { stdout } else { err }
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn perms_ok(p: &Path) -> bool {
+    win_acl::perms_ok(p)
+}
+
+#[cfg(all(not(unix), not(windows)))]
 fn perms_ok(_p: &Path) -> bool {
     true
 }
@@ -161,7 +366,7 @@ pub fn test_key_direct(
         .filter(|u| !u.is_empty())
         .unwrap_or("git");
 
-    let mut cmd = Command::new("ssh");
+    let mut cmd = platform::silent_command("ssh");
     cmd.args([
         "-T",
         "-o",
@@ -191,7 +396,7 @@ pub fn test_key_direct(
 
 /// 兼容旧版按 Host 别名测试
 pub fn test_connection(alias: &str) -> (bool, String) {
-    let out = Command::new("ssh")
+    let out = platform::silent_command("ssh")
         .args([
             "-T",
             "-o",
@@ -232,7 +437,7 @@ fn parse_ssh_test_output(stdout: &[u8], stderr: &[u8]) -> (bool, String) {
     (ok, first_meaningful.chars().take(240).collect())
 }
 
-/// 生成一把新的 ed25519 SSH 密钥（放在 `~/.ssh/<filename>`，权限 600）
+/// 生成一把新的 ed25519 SSH 密钥（放在 `~/.ssh/<filename>`，自动收紧权限）
 pub fn generate_key(home: &Path, filename: &str, comment: &str) -> Result<KeyInfo, String> {
     let name = filename.trim();
     if name.is_empty()
@@ -254,7 +459,7 @@ pub fn generate_key(home: &Path, filename: &str, comment: &str) -> Result<KeyInf
         return Err(format!("密钥文件已存在：{}", target.display()));
     }
 
-    let out = Command::new("ssh-keygen")
+    let out = platform::silent_command("ssh-keygen")
         .args([
             "-t",
             "ed25519",
@@ -299,7 +504,14 @@ pub fn fix_permission(path: &str) -> Result<(), String> {
     std::fs::set_permissions(&expanded, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| e.to_string())
 }
-#[cfg(not(unix))]
+
+#[cfg(windows)]
+pub fn fix_permission(path: &str) -> Result<(), String> {
+    let expanded = crate::resolver::expand_home(path);
+    win_acl::fix_permission(Path::new(&expanded))
+}
+
+#[cfg(all(not(unix), not(windows)))]
 pub fn fix_permission(_path: &str) -> Result<(), String> {
     Ok(())
 }

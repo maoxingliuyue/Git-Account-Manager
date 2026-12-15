@@ -169,18 +169,16 @@ fn url_parsing_handles_ports_and_custom_users() {
 fn renderer_writes_rules_in_reverse_order_and_includes_default() {
     let s = store();
     let block = Renderer::managed_block(&s);
+    let pfx = gam_core::platform::gitdir_prefix();
     assert!(block.contains("[include]\n\tpath = ~/.gitconfig.d/personal.gitconfig"));
     let pos = |needle: &str| block.find(needle).expect(needle);
-    assert!(pos("[include]") < pos("gitdir:/Users/lun/code/"));
-    assert!(
-        pos("gitdir:/Users/lun/code/")
-            < pos("hasconfig:remote.*.url:git@github.com:acme-corp/**")
-    );
-    assert!(
-        pos("hasconfig:remote.*.url:git@github.com:acme-corp/**")
-            < pos("gitdir:/Users/lun/code/gitee/")
-    );
-    assert!(pos("gitdir:/Users/lun/code/gitee/") < pos("gitdir:/Users/lun/work/"));
+    let code_pat = format!("{}/Users/lun/code/", pfx);
+    let gitee_pat = format!("{}/Users/lun/code/gitee/", pfx);
+    let work_pat = format!("{}/Users/lun/work/", pfx);
+    assert!(pos("[include]") < pos(&code_pat));
+    assert!(pos(&code_pat) < pos("hasconfig:remote.*.url:git@github.com:acme-corp/**"));
+    assert!(pos("hasconfig:remote.*.url:git@github.com:acme-corp/**") < pos(&gitee_pat));
+    assert!(pos(&gitee_pat) < pos(&work_pat));
 }
 
 #[test]
@@ -347,4 +345,51 @@ fn tags_roundtrip_and_never_affect_resolution() {
     let r2 = Resolver::resolve(&s, "/Users/lun/work/api");
     assert_eq!(r1.user_email, r2.user_email);
     assert_eq!(r1.winner_rule_id, r2.winner_rule_id);
+}
+
+#[test]
+fn crlf_gitconfig_splice_is_idempotent() {
+    let original = "[alias]\r\n\tco = checkout\r\n";
+    let s = store();
+    let once = Renderer::splice_gitconfig(original, &s);
+    assert!(once.contains("co = checkout"));
+    let twice = Renderer::splice_gitconfig(&once, &s);
+    assert_eq!(once, twice);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_paths_backslashes_case_insensitive_and_ssh_config() {
+    let mut s = Store::default();
+    let mut work = profile("work", "dev@work.example", false);
+    work.credentials = vec![ssh_cred("github.com", r"D:\Keys\id_ed25519_work", "")];
+    s.profiles.push(profile("personal", "me@home.dev", true));
+    s.profiles.push(work);
+    s.rules = vec![
+        rule("pin", "personal", RuleKind::RepoPin, r"D:\Work\OpenSource\"),
+        rule("dir", "work", RuleKind::Dir, r"D:\Work\"),
+    ];
+
+    // 大小写与斜杠混用都应命中
+    let r1 = Resolver::resolve(&s, r"d:/work/api-service");
+    assert_eq!(r1.user_email, "dev@work.example");
+    assert_eq!(r1.winner_rule_id.as_deref(), Some("dir"));
+
+    let r2 = Resolver::resolve(&s, r"d:\work\opensource");
+    assert_eq!(r2.user_email, "me@home.dev");
+    assert_eq!(r2.winner_rule_id.as_deref(), Some("pin"));
+
+    // 生成的配置必须用 gitdir/i: 和正斜杠
+    let block = Renderer::managed_block(&s);
+    assert!(block.contains("gitdir/i:D:/Work/"), "block:\n{}", block);
+    assert!(block.contains("gitdir/i:D:/Work/OpenSource/"), "block:\n{}", block);
+
+    // Windows 下 sshconfig 不得输出 macOS 专属 UseKeychain，且 IdentityFile 用正斜杠
+    let ssh_cfg = Renderer::profile_ssh_config(&s.profiles[1], None).unwrap();
+    assert!(!ssh_cfg.contains("UseKeychain"), "Windows 不应输出 UseKeychain:\n{}", ssh_cfg);
+    assert!(
+        ssh_cfg.contains(r#"IdentityFile "D:/Keys/id_ed25519_work""#),
+        "ssh_cfg:\n{}",
+        ssh_cfg
+    );
 }

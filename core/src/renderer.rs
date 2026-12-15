@@ -11,6 +11,7 @@
 //!    配合系统钥匙串按 `(协议, 主机, 用户名)` 三元组隔离密码，不落任何明文密码。
 
 use crate::model::*;
+use crate::platform;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -30,40 +31,44 @@ fn escape_gitconfig_header(s: &str) -> String {
 }
 
 fn compress_home_for_path(p: &str, home: Option<&Path>) -> String {
+    let p_clean = platform::clean_path_str(p);
     let home_str = home
-        .map(|h| h.display().to_string())
-        .or_else(|| std::env::var("HOME").ok());
+        .map(platform::clean_path)
+        .or_else(|| platform::home_dir_env().map(|h| platform::clean_path_str(&h)));
     if let Some(h) = home_str {
         let h_clean = h.trim_end_matches('/');
-        if let Some(rest) = p.strip_prefix(&format!("{}/", h_clean)) {
-            return format!("~/{}", rest);
-        }
-        if p == h_clean {
-            return "~".into();
+        if !h_clean.is_empty() {
+            let prefix = format!("{}/", h_clean);
+            if let Some(rest) = platform::strip_path_prefix(&p_clean, &prefix) {
+                return format!("~/{}", rest);
+            }
+            if platform::path_eq(&p_clean, h_clean) {
+                return "~".into();
+            }
         }
     }
-    p.to_string()
+    p_clean
 }
 
 fn expand_home_with(p: &str, home: Option<&Path>) -> String {
     let p = p.trim();
     if let Some(h) = home {
-        let hs = h.display().to_string();
+        let hs = platform::clean_path(h);
         let hs = hs.trim_end_matches('/');
-        if let Some(rest) = p.strip_prefix("~/") {
-            return format!("{}/{}", hs, rest);
+        if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
+            return format!("{}/{}", hs, platform::clean_path_str(rest));
         }
         if p == "~" {
             return hs.to_string();
         }
-        return p.to_string();
+        return platform::clean_path_str(p);
     }
     crate::resolver::expand_home(p)
 }
 
-/// 生成 `gitdir:` 用的规范化路径：
-/// 若真实路径涉及软链接（如 macOS `/var` → `/private/var` 或 `~/work` → 外置盘），
-/// 展开为 canonical 绝对路径，避免 git 评估 `gitdir:` 静默失效。
+/// 生成 `gitdir:` / `gitdir/i:` 用的规范化路径：
+/// 若真实路径涉及软链接（如 macOS `/var` → `/private/var` 或外置盘软链 / Windows 8.3 短路径），
+/// 展开为 canonical 正斜杠绝对路径，避免 git 评估 `gitdir:` 静默失效。
 fn gitdir_pattern(pattern: &str, home: Option<&Path>) -> String {
     let raw = pattern.trim();
     let expanded = expand_home_with(raw, home);
@@ -72,13 +77,13 @@ fn gitdir_pattern(pattern: &str, home: Option<&Path>) -> String {
     // 如果 HOME 本身不是软链接且 canon 落在 HOME 下，压缩成 ~/ 更易读
     let home_path = home
         .map(|h| h.to_path_buf())
-        .or_else(|| std::env::var("HOME").ok().map(std::path::PathBuf::from));
+        .or_else(|| platform::home_dir_env().map(std::path::PathBuf::from));
     let out = if let Some(hp) = home_path {
-        let hp_raw = hp.display().to_string();
+        let hp_raw = platform::clean_path(&hp);
         let hp_canon = std::fs::canonicalize(&hp)
-            .map(|c| c.display().to_string())
+            .map(|c| platform::clean_path(&c))
             .unwrap_or_else(|_| hp_raw.clone());
-        if hp_raw.trim_end_matches('/') == hp_canon.trim_end_matches('/') {
+        if platform::path_eq(hp_raw.trim_end_matches('/'), hp_canon.trim_end_matches('/')) {
             compress_home_for_path(&canon, Some(&hp))
         } else {
             canon
@@ -117,7 +122,7 @@ impl Renderer {
             }
             let cond = match rule.kind {
                 RuleKind::Dir | RuleKind::RepoPin => {
-                    format!("gitdir:{}", gitdir_pattern(&rule.pattern, home))
+                    format!("{}{}", platform::gitdir_prefix(), gitdir_pattern(&rule.pattern, home))
                 }
                 RuleKind::Url => format!("hasconfig:remote.*.url:{}", sanitize_line(&rule.pattern)),
             };
@@ -199,6 +204,11 @@ impl Renderer {
             sanitize_line(&profile.label)
         ));
         out.push_str("# 通过 core.sshCommand 加载，仅在命中此身份时生效，不污染 ~/.ssh/config\n\n");
+        #[cfg(target_os = "macos")]
+        {
+            // 放在文件顶层，确保连接未命中任何 Host 块的主机时 OpenSSH 也能安全忽略 UseKeychain
+            out.push_str("IgnoreUnknown UseKeychain\n\n");
+        }
 
         let mut managed_patterns: Vec<String> = Vec::new();
         let mut seen_hosts = BTreeSet::new();
@@ -227,8 +237,11 @@ impl Renderer {
             out.push_str(&format!("\tIdentityFile \"{}\"\n", key_display.replace('"', "")));
             out.push_str("\tIdentitiesOnly yes\n");
             out.push_str("\tAddKeysToAgent yes\n");
-            out.push_str("\tIgnoreUnknown UseKeychain\n");
-            out.push_str("\tUseKeychain yes\n\n");
+            #[cfg(target_os = "macos")]
+            {
+                out.push_str("\tUseKeychain yes\n");
+            }
+            out.push('\n');
         }
 
         if managed_patterns.is_empty() {
@@ -246,8 +259,8 @@ impl Renderer {
         if let Some(b) = original.find(SSH_BEGIN) {
             if let Some(e_rel) = original[b..].find(SSH_END) {
                 let e = b + e_rel + SSH_END.len();
-                let before = original[..b].trim_end_matches('\n');
-                let after = original[e..].trim_start_matches('\n');
+                let before = original[..b].trim_end_matches(['\r', '\n']);
+                let after = original[e..].trim_start_matches(['\r', '\n']);
                 return match (before.is_empty(), after.is_empty()) {
                     (true, true) => String::new(),
                     (true, false) => after.to_string(),
@@ -267,7 +280,7 @@ impl Renderer {
                 let mut s = String::new();
                 s.push_str(&original[..b]);
                 s.push_str(block);
-                s.push_str(original[e..].trim_start_matches('\n'));
+                s.push_str(original[e..].trim_start_matches(['\r', '\n']));
                 return s;
             }
         }

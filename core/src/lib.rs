@@ -6,6 +6,7 @@
 pub mod apply;
 pub mod credential;
 pub mod model;
+pub mod platform;
 pub mod renderer;
 pub mod resolver;
 pub mod scan;

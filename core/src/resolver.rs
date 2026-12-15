@@ -4,6 +4,7 @@
 //! 生成配置时按逆序写入 includeIf（git 是后者覆盖前者），两边语义严格对齐。
 
 use crate::model::*;
+use crate::platform;
 use std::path::{Path, PathBuf};
 
 pub fn is_url(s: &str) -> bool {
@@ -17,7 +18,11 @@ pub fn is_url(s: &str) -> bool {
             let left = &s[..idx];
             let rest = &s[idx + 1..];
             let host = left.rsplit('@').next().unwrap_or(left);
-            return !rest.starts_with('/') && !left.contains('/') && host.contains('.');
+            return !rest.starts_with('/')
+                && !rest.starts_with('\\')
+                && !left.contains('/')
+                && !left.contains('\\')
+                && host.contains('.');
         }
     }
     false
@@ -25,42 +30,52 @@ pub fn is_url(s: &str) -> bool {
 
 pub fn expand_home(p: &str) -> String {
     let p = p.trim();
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok();
-    if let Some(rest) = p.strip_prefix("~/") {
+    let home = platform::home_dir_env();
+    if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         if let Some(h) = home {
-            return format!("{}/{}", h.trim_end_matches('/'), rest);
+            let h_clean = platform::clean_path_str(&h);
+            let rest_clean = platform::clean_path_str(rest);
+            return format!("{}/{}", h_clean.trim_end_matches('/'), rest_clean);
         }
     }
     if p == "~" {
         if let Some(h) = home {
-            return h;
+            return platform::clean_path_str(&h);
         }
     }
-    p.to_string()
+    platform::clean_path_str(p)
 }
 
 pub fn ensure_slash(p: &str) -> String {
-    if p.ends_with('/') {
-        p.to_string()
+    let clean = platform::clean_path_str(p);
+    if clean.ends_with('/') {
+        clean
     } else {
-        format!("{}/", p)
+        format!("{}/", clean)
     }
 }
 
 /// 沿祖先解析符号链接（与 git 评估 `gitdir:` 时的真实路径保持一致）：
 /// - 如果路径本身存在，直接 canonicalize；
-/// - 如果路径尚未创建（如预演假设路径），找到最深的已存在祖先 canonicalize 后拼回剩余后缀。
+/// - 如果路径尚未创建（如预演假设路径），找到最深的已存在祖先 canonicalize 后拼回剩余后缀；
+/// - Windows 下自动剥离 `\\?\` 扩展前缀并统一为正斜杠 `/`。
 pub fn canonicalize_best_effort(p: &str) -> String {
     let expanded = expand_home(p);
     let trimmed = expanded.trim_end_matches('/');
     if trimmed.is_empty() {
         return expanded;
     }
-    let path = Path::new(trimmed);
+    let check_str = platform::fix_drive_root(trimmed);
+
+    // Windows 下遇到不存在的 Unix 风格路径（如跨平台单测中的 /Users/...），不要把 '/' 误解析成当前盘符根
+    #[cfg(windows)]
+    if check_str.starts_with('/') && !check_str.starts_with("//") && !Path::new(&check_str).exists() {
+        return check_str;
+    }
+
+    let path = Path::new(&check_str);
     if let Ok(c) = std::fs::canonicalize(path) {
-        return c.display().to_string();
+        return platform::clean_path(&c);
     }
     let mut cur = path;
     let mut suffix: Vec<&std::ffi::OsStr> = Vec::new();
@@ -73,7 +88,7 @@ pub fn canonicalize_best_effort(p: &str) -> String {
                 for seg in suffix.into_iter().rev() {
                     base.push(seg);
                 }
-                return base.display().to_string();
+                return platform::clean_path(&base);
             }
             break;
         }
@@ -82,7 +97,7 @@ pub fn canonicalize_best_effort(p: &str) -> String {
         }
         cur = parent;
     }
-    trimmed.to_string()
+    check_str
 }
 
 pub fn normalize_path(p: &str) -> String {
@@ -364,7 +379,7 @@ impl Resolver {
                         (false, "URL 输入无法匹配目录规则".to_string())
                     } else {
                         let pat = normalize_path(&rule.pattern);
-                        let hit = normalized.starts_with(&pat);
+                        let hit = platform::path_starts_with(&normalized, &pat);
                         (
                             hit,
                             if hit {
@@ -380,7 +395,7 @@ impl Resolver {
                         (false, "URL 输入无法匹配单仓库绑定".to_string())
                     } else {
                         let pat = normalize_path(&rule.pattern);
-                        let hit = normalized == pat;
+                        let hit = platform::path_eq(&normalized, &pat);
                         (
                             hit,
                             if hit {
@@ -509,7 +524,7 @@ impl Resolver {
             source_chain.push(format!("  ← ~/.gitconfig.d/{}.gitconfig", w.profile_id));
             let cond = match w.kind {
                 RuleKind::Dir | RuleKind::RepoPin => {
-                    format!("gitdir:{}", ensure_slash(&w.pattern))
+                    format!("{}{}", platform::gitdir_prefix(), ensure_slash(&w.pattern))
                 }
                 RuleKind::Url => format!("hasconfig:remote.*.url:{}", w.pattern),
             };
@@ -523,8 +538,10 @@ impl Resolver {
 
         if let (Some(u), Some(url)) = (&http_username, &http_credential_url) {
             source_chain.push(format!(
-                "  ← [credential \"{}\"] username = {}（密码由系统钥匙串按三元组隔离）",
-                url, u
+                "  ← [credential \"{}\"] username = {}（密码由{}按三元组隔离）",
+                url,
+                u,
+                platform::credential_store_label()
             ));
         }
         if let Some(key) = &ssh_key {

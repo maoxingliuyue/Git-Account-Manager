@@ -1,3 +1,5 @@
+import { api } from "../api";
+
 export type ThemeId = "ember" | "glass" | "cobalt" | "pine" | "violet" | "amber";
 export type AppearanceMode = "system" | "light" | "dark";
 
@@ -89,6 +91,8 @@ export function applyTheme(theme: ThemeId, appearance: AppearanceMode, animate =
   }
   el.dataset.theme = theme;
   el.dataset.mode = resolveMode(appearance);
+  // 同步原生窗口标题栏明暗色（Windows DWM 深色标题栏 & macOS）
+  api.setWindowTheme(appearance).catch(() => {});
 }
 
 export function initTheme() {

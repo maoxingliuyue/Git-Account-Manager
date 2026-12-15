@@ -1,18 +1,23 @@
 //! 仓库扫描与体检。全部通过 git CLI 取证，保证"我们看到的"和"git 实际用的"是同一个东西。
 
 use crate::model::*;
+use crate::platform;
 use crate::resolver::{canonicalize_best_effort, expand_home, url_protocol, Resolver};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static GIT_VERSION: OnceLock<String> = OnceLock::new();
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// 路径归一：去掉尾部斜杠，作为 repo_tags / ignored_repos 的 key
+/// 路径归一：统一斜杠并去掉尾部斜杠（保留盘符根如 `C:/`），作为 repo_tags / ignored_repos 的 key
 pub fn norm_path(p: &str) -> String {
-    p.trim().trim_end_matches('/').to_string()
+    let clean = platform::clean_path_str(p.trim());
+    let trimmed = clean.trim_end_matches('/');
+    if trimmed.is_empty() && clean.starts_with('/') {
+        return "/".into();
+    }
+    platform::fix_drive_root(trimmed)
 }
 
 pub fn next_seq() -> u64 {
@@ -26,7 +31,7 @@ pub fn next_id(prefix: &str) -> String {
 pub fn git_version() -> String {
     GIT_VERSION
         .get_or_init(|| {
-            Command::new("git")
+            platform::silent_command("git")
                 .arg("--version")
                 .output()
                 .ok()
@@ -55,31 +60,55 @@ pub fn hasconfig_supported() -> bool {
 }
 
 fn skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        "node_modules"
-            | "target"
-            | "dist"
-            | "build"
-            | "vendor"
-            | "Pods"
-            | ".venv"
-            | "venv"
-            | "__pycache__"
-            | "Library"
-            | ".Trash"
-            | ".cache"
-            | ".npm"
-            | ".cargo"
-            | ".rustup"
-            | ".nvm"
-            | ".pyenv"
-            | ".local"
-            | "Applications"
-            | "Music"
-            | "Movies"
-            | "Pictures"
-    )
+    const SKIP: &[&str] = &[
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        "vendor",
+        "Pods",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "Library",
+        ".Trash",
+        ".cache",
+        ".npm",
+        ".cargo",
+        ".rustup",
+        ".nvm",
+        ".pyenv",
+        ".local",
+        "Applications",
+        "Music",
+        "Movies",
+        "Videos",
+        "Pictures",
+        // Windows 常见系统与大体积目录
+        "AppData",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+        "Windows",
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+        "Contacts",
+        "Searches",
+        "Saved Games",
+        "Links",
+        "Favorites",
+        "PerfLogs",
+        "MSOCache",
+        "Recovery",
+    ];
+    #[cfg(windows)]
+    {
+        SKIP.iter().any(|s| s.eq_ignore_ascii_case(name))
+    }
+    #[cfg(not(windows))]
+    {
+        SKIP.contains(&name)
+    }
 }
 
 fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>, cap: usize) {
@@ -109,7 +138,12 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>, cap: usize) {
 }
 
 fn git_out(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
+    let out = platform::silent_command("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -123,7 +157,7 @@ fn git_out(repo: &Path, args: &[&str]) -> Option<String> {
 
 /// 返回 (value, origin_file, scope)
 fn effective_config_item(repo: &Path, key: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let out = Command::new("git")
+    let out = platform::silent_command("git")
         .arg("-C")
         .arg(repo)
         .args(["config", "--show-scope", "--show-origin", "--get", key])
@@ -132,17 +166,21 @@ fn effective_config_item(repo: &Path, key: &str) -> (Option<String>, Option<Stri
         if o.status.success() {
             let line = String::from_utf8_lossy(&o.stdout).trim().to_string();
             let parts: Vec<&str> = line.split('\t').collect();
+            let strip_file = |s: &str| {
+                let t = s.trim();
+                t.strip_prefix("file:").unwrap_or(t).to_string()
+            };
             if parts.len() >= 3 {
                 return (
                     Some(parts[2].trim().to_string()),
-                    Some(parts[1].trim().replace("file:", "")),
+                    Some(strip_file(parts[1])),
                     Some(parts[0].trim().to_string()),
                 );
             }
             if parts.len() == 2 {
                 return (
                     Some(parts[1].trim().to_string()),
-                    Some(parts[0].trim().replace("file:", "")),
+                    Some(strip_file(parts[0])),
                     None,
                 );
             }
@@ -174,7 +212,7 @@ pub fn clear_local_identity(repo: &Path) -> Result<usize, String> {
     }
     let mut cleared = 0;
     for key in ["user.email", "user.name"] {
-        let out = Command::new("git")
+        let out = platform::silent_command("git")
             .arg("-C")
             .arg(repo)
             .args(["config", "--local", "--unset-all", key])
@@ -228,7 +266,18 @@ pub fn repo_entry(store: &Store, repo: &Path) -> RepoEntry {
     let path = repo.display().to_string();
     let (res, status) =
         Resolver::judge_full(store, &path, remote.as_deref(), email.as_deref(), name.as_deref());
-    let tag_id = store.repo_tags.get(&norm_path(&path)).cloned();
+    let norm = norm_path(&path);
+    let tag_id = store
+        .repo_tags
+        .get(&norm)
+        .or_else(|| {
+            store
+                .repo_tags
+                .iter()
+                .find(|(k, _)| platform::path_eq(&norm_path(k), &norm))
+                .map(|(_, v)| v)
+        })
+        .cloned();
 
     RepoEntry {
         path,
@@ -271,7 +320,7 @@ pub fn scan(store: &Store) -> Vec<RepoEntry> {
         .into_iter()
         .filter(|r| {
             let key = norm_path(&r.display().to_string());
-            !ignored.iter().any(|ig| ig == &key)
+            !ignored.iter().any(|ig| platform::path_eq(ig, &key))
         })
         .collect();
 
@@ -317,7 +366,7 @@ pub fn pin(store: &mut Store, path: &str, profile_id: &str) -> Rule {
         }
         let rp = norm_path(&expand_home(&r.pattern));
         let rp_canon = norm_path(&canonicalize_best_effort(&rp));
-        rp == abs || rp_canon == abs_canon
+        platform::path_eq(&rp, &abs) || platform::path_eq(&rp_canon, &abs_canon)
     });
 
     if let Some(pos) = existing_pos {

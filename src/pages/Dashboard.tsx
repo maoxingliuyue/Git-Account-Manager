@@ -1,5 +1,6 @@
 import { api, errText } from "../api";
 import { Avatar, Badge, Btn, SectionTitle, initialOf } from "../components/ui";
+import { credStoreShort, pathTail } from "../lib/path";
 import type { KeyInfo, RepoEntry, RepoStatus, Snapshot, Store } from "../types";
 import type { PageKey } from "../App";
 
@@ -175,7 +176,11 @@ export default function Dashboard({
           <div className="check-row" key={k.path}>
             <div className="check-ico warn">!</div>
             <div className="txt">
-              <b>{k.name} 权限不是 600</b>
+              <b>
+                {snap.platform === "windows"
+                  ? `${k.name} 私钥访问权限过宽`
+                  : `${k.name} 权限不是 600`}
+              </b>
               <span className="hint">OpenSSH 要求私钥文件仅本人可读写，否则会被拒绝加载</span>
             </div>
             <Btn
@@ -183,7 +188,11 @@ export default function Dashboard({
               onClick={async () => {
                 try {
                   await api.fixKeyPermission(k.path);
-                  toast("已修复权限为 600");
+                  toast(
+                    snap.platform === "windows"
+                      ? "已收紧私钥访问权限"
+                      : "已修复权限为 600"
+                  );
                   refresh();
                 } catch (e) {
                   toast(errText(e));
@@ -203,7 +212,7 @@ export default function Dashboard({
               <span className="hint mono">
                 {bad
                   .slice(0, 3)
-                  .map((r) => r.path.split("/").slice(-2).join("/"))
+                  .map((r) => pathTail(r.path, 2))
                   .join("  ·  ")}
               </span>
             </div>
@@ -244,8 +253,10 @@ export default function Dashboard({
             </b>
             <span className="hint">
               {snap.credential_helper
-                ? "HTTPS / HTTP 账号密码将按 (协议, 主机, 用户名) 三元组自动隔离保存于系统钥匙串"
-                : "建议在 ~/.gitconfig 配置 credential.helper = osxkeychain 以启用钥匙串自动记忆"}
+                ? `HTTPS / HTTP 账号密码将按 (协议, 主机, 用户名) 三元组自动隔离保存于${credStoreShort(snap.platform)}`
+                : snap.platform === "windows"
+                  ? "建议在 ~/.gitconfig 配置 credential.helper = manager 以启用 Windows 凭据管理器自动记忆"
+                  : "建议在 ~/.gitconfig 配置 credential.helper = osxkeychain 以启用钥匙串自动记忆"}
             </span>
           </div>
         </div>

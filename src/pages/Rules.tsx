@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api";
 import { Badge, Btn, Empty, Field, Icon, Modal } from "../components/ui";
-import { normPath, pickFolder, prettyPath } from "../lib/path";
+import { ensureSlash, normPath, pickFolder, prettyPath, toSlash } from "../lib/path";
 import { RULE_LABEL } from "../types";
 import type { RepoEntry, Rule, RuleKind, Store } from "../types";
 
-const ensureSlash = (p: string) => (p.endsWith("/") ? p : p + "/");
-
-const syntaxOf = (r: { kind: RuleKind; pattern: string }) =>
+const syntaxOf = (r: { kind: RuleKind; pattern: string }, platform: string) =>
   r.kind === "url"
     ? `includeIf "hasconfig:remote.*.url:${r.pattern}"`
-    : `includeIf "gitdir:${ensureSlash(r.pattern)}"`;
+    : `includeIf "${platform === "windows" ? "gitdir/i:" : "gitdir:"}${ensureSlash(r.pattern)}"`;
 
 const URL_TEMPLATES = [
   { label: "GitHub (HTTPS)", pattern: "https://github.com/**" },
@@ -45,6 +43,7 @@ export default function Rules({
   store,
   repos,
   home,
+  platform,
   hasconfig,
   refresh,
   toast,
@@ -53,6 +52,7 @@ export default function Rules({
   store: Store;
   repos: RepoEntry[] | null;
   home: string;
+  platform: string;
   hasconfig: boolean;
   refresh: () => void;
   toast: (m: string) => void;
@@ -162,7 +162,7 @@ export default function Rules({
                 <Badge cls={r.kind === "repo_pin" ? "prim" : r.kind === "url" ? "info" : ""}>
                   {RULE_LABEL[r.kind]}
                 </Badge>
-                <span className="rule-syntax">{syntaxOf(r)}</span>
+                <span className="rule-syntax">{syntaxOf(r, platform)}</span>
                 {repos && <Badge cls={hits > 0 ? "ok" : ""}>命中 {hits} 仓</Badge>}
                 {!r.enabled && <Badge cls="warn">已停用</Badge>}
                 {shadowed && (
@@ -205,6 +205,7 @@ export default function Rules({
           initial={editing === "new" ? null : editing}
           store={store}
           home={home}
+          platform={platform}
           onClose={() => setEditing(null)}
           toast={toast}
           refresh={refresh}
@@ -218,6 +219,7 @@ function RuleForm({
   initial,
   store,
   home,
+  platform,
   onClose,
   toast,
   refresh,
@@ -225,6 +227,7 @@ function RuleForm({
   initial: Rule | null;
   store: Store;
   home: string;
+  platform: string;
   onClose: () => void;
   toast: (m: string) => void;
   refresh: () => void;
@@ -241,7 +244,7 @@ function RuleForm({
       return;
     }
     const cleanPattern =
-      kind === "url" ? pattern.trim() : pattern.trim().replace(/\/+$/, "") + "/";
+      kind === "url" ? pattern.trim() : ensureSlash(toSlash(pattern.trim()));
     const rule: Rule = {
       id: initial?.id ?? "",
       profile_id: profileId,
@@ -315,7 +318,7 @@ function RuleForm({
                   const dir = await pickFolder(
                     kind === "repo_pin" ? "选择仓库文件夹" : "选择目录"
                   );
-                  if (dir) setPattern(prettyPath(dir, home).replace(/\/+$/, "") + "/");
+                  if (dir) setPattern(ensureSlash(prettyPath(dir, home)));
                 }}
               >
                 选择目录…
@@ -356,7 +359,7 @@ function RuleForm({
             生成的 Git 配置
           </div>
           <div className="code">
-            {syntaxOf({ kind, pattern })}
+            {syntaxOf({ kind, pattern }, platform)}
             {"\n\tpath = ~/.gitconfig.d/" + (profileId || "<profile>") + ".gitconfig"}
           </div>
         </div>

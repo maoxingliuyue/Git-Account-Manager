@@ -1,12 +1,12 @@
 //! 安全写盘：备份 → 原子写（fsync + rename）→ 回读与 git 语法校验；失败自动回滚，支持历史一键回滚。
 
 use crate::model::*;
+use crate::platform;
 use crate::renderer::Renderer;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const MAX_BACKUPS: usize = 20;
 
@@ -52,7 +52,7 @@ fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
         f.sync_all()
             .map_err(|e| format!("刷盘 fsync 失败: {}", e))?;
     }
-    fs::rename(&tmp, path).map_err(|e| {
+    platform::rename_replace(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("原子替换失败: {}", e)
     })?;
@@ -81,8 +81,9 @@ fn verify_git_syntax(home: &Path) -> Result<(), String> {
     if !cfg.exists() {
         return Ok(());
     }
-    let out = Command::new("git")
-        .env("HOME", home)
+    let mut cmd = platform::silent_command("git");
+    platform::apply_home_env(&mut cmd, home);
+    let out = cmd
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_SYSTEM")

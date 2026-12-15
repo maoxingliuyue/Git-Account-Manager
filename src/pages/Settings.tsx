@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../api";
 import { Badge, Btn, Field, Modal, SectionTitle, copyText } from "../components/ui";
-import { pickFolder, prettyPath } from "../lib/path";
+import { credStoreShort, joinPath, pickFolder, prettyPath } from "../lib/path";
 import { resolveMode, THEMES } from "../lib/theme";
 import type { AppearanceMode, ThemeId } from "../lib/theme";
 import type { Snapshot, Tag } from "../types";
@@ -149,7 +149,7 @@ export default function Settings({
         <div className="set-row">
           <div>
             <div className="t">明暗模式</div>
-            <div className="d">支持跟随 macOS 系统自动切换，或固定浅色 / 深色</div>
+            <div className="d">支持跟随系统自动切换，或固定浅色 / 深色</div>
           </div>
           <div className="ctl">
             <div className="seg">
@@ -424,10 +424,10 @@ export default function Settings({
               {snap.gitconfig_path}
             </div>
             <div className="d mono" style={{ fontSize: 11.5 }}>
-              {snap.home}/.gitconfig.d/*.gitconfig
+              {joinPath(snap.home, ".gitconfig.d", "*.gitconfig")}
             </div>
             <div className="d mono" style={{ fontSize: 11.5 }}>
-              {snap.ssh_gam_dir}/*.sshconfig（通过 core.sshCommand 按身份加载）
+              {joinPath(snap.ssh_gam_dir, "*.sshconfig")}（通过 core.sshCommand 按身份加载）
             </div>
           </div>
           <div className="ctl">
@@ -475,7 +475,7 @@ export default function Settings({
         <div className="set-row">
           <div>
             <div className="t">导出 / 导入 JSON</div>
-            <div className="d">只包含身份、规则、标签与用户名，绝不含私钥内容或钥匙串密码</div>
+            <div className="d">只包含身份、规则、标签与用户名，绝不含私钥内容或{credStoreShort(snap.platform)}密码</div>
           </div>
           <div className="ctl">
             <Btn

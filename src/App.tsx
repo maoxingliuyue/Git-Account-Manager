@@ -16,7 +16,7 @@ export type PageKey = "dashboard" | "profiles" | "rules" | "repos" | "resolver" 
 
 const NAV: { key: PageKey; label: string; icon: string; title: string; sub: string }[] = [
   { key: "dashboard", label: "总览", icon: "dash", title: "总览", sub: "全局默认身份、健康检查与仓库分布" },
-  { key: "profiles", label: "身份", icon: "user", title: "身份", sub: "统一管理署名、HTTPS 钥匙串账号与 SSH Key" },
+  { key: "profiles", label: "身份", icon: "user", title: "身份", sub: "统一管理署名、HTTPS 系统凭据与 SSH Key" },
   { key: "rules", label: "绑定规则", icon: "rules", title: "绑定规则", sub: "越靠上优先级越高，自动匹配目录与远程地址" },
   { key: "repos", label: "仓库", icon: "repo", title: "仓库", sub: "体检本地仓库真实生效的署名与协议凭据" },
   { key: "resolver", label: "预演", icon: "play", title: "预演", sub: "提交或克隆前，先看 Git 实际会用哪个身份" },
@@ -284,6 +284,7 @@ export default function App() {
                 store={store}
                 keys={keys}
                 home={snap.home}
+                platform={snap.platform}
                 refresh={refresh}
                 toast={toast}
                 createTick={newProfileTick}
@@ -294,6 +295,7 @@ export default function App() {
                 store={store}
                 repos={repos}
                 home={snap.home}
+                platform={snap.platform}
                 hasconfig={snap.hasconfig}
                 refresh={refresh}
                 toast={toast}
@@ -305,6 +307,7 @@ export default function App() {
                 store={store}
                 repos={repos}
                 home={snap.home}
+                platform={snap.platform}
                 initialFilter={repoFilterPreset}
                 scanning={scanning}
                 onScan={scan}
@@ -316,6 +319,7 @@ export default function App() {
               <Resolver
                 store={store}
                 home={snap.home}
+                platform={snap.platform}
                 toast={toast}
                 onRefresh={() => {
                   refresh();

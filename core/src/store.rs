@@ -1,6 +1,7 @@
 //! App 侧存储：一份 versioned JSON，便于用户手改 / 备份 / 导出。
 
 use crate::model::*;
+use crate::platform;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,7 +46,7 @@ impl StoreFile {
             f.write_all(s.as_bytes()).map_err(|e| e.to_string())?;
             f.sync_all().map_err(|e| e.to_string())?;
         }
-        fs::rename(&tmp, self.path()).map_err(|e| e.to_string())
+        platform::rename_replace(&tmp, &self.path()).map_err(|e| e.to_string())
     }
 }
 
@@ -137,7 +138,7 @@ pub fn bootstrap(home: &Path) -> Store {
         },
     ];
 
-    for cand in ["code", "work", "Projects", "dev"] {
+    for cand in ["code", "work", "Projects", "dev", "workspace", "repos"] {
         let p = home.join(cand);
         if p.is_dir() {
             store.settings.scan_roots.push(format!("~/{}", cand));
@@ -147,8 +148,9 @@ pub fn bootstrap(home: &Path) -> Store {
 }
 
 fn git_global(home: &Path, key: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .env("HOME", home)
+    let mut cmd = platform::silent_command("git");
+    platform::apply_home_env(&mut cmd, home);
+    let out = cmd
         .args(["config", "--global", "--get", key])
         .output()
         .ok()?;

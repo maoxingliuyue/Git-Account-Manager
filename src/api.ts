@@ -16,6 +16,8 @@ import type {
 
 export const api = {
   snapshot: () => invoke<Snapshot>("snapshot"),
+  setWindowTheme: (mode: "system" | "light" | "dark") =>
+    invoke<void>("set_window_theme", { mode }),
 
   saveProfile: (profile: Profile) => invoke<Store>("save_profile", { profile }),
   duplicateProfile: (id: string) => invoke<Store>("duplicate_profile", { id }),

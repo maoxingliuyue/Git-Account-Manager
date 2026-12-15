@@ -1,20 +1,23 @@
 import { useState } from "react";
 import { api, errText } from "../api";
 import { Avatar, Badge, Btn, Empty, SectionTitle, initialOf } from "../components/ui";
-import { pickFolder, prettyPath } from "../lib/path";
+import { credStoreShort, pickFolder, prettyPath } from "../lib/path";
 import type { Resolution, Store } from "../types";
 
 export default function Resolver({
   store,
   home,
+  platform,
   toast,
   onRefresh,
 }: {
   store: Store;
   home: string;
+  platform: string;
   toast: (m: string) => void;
   onRefresh: () => void;
 }) {
+  const storeShort = credStoreShort(platform);
   const [input, setInput] = useState("");
   const [res, setRes] = useState<Resolution | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +52,7 @@ export default function Resolver({
   const clearLocal = async () => {
     if (!res) return;
     try {
-      await api.clearLocalIdentity(res.normalized.replace(/\/+$/, ""));
+      await api.clearLocalIdentity(res.normalized.replace(/[\\/]+$/, ""));
       toast("已清除该仓库本地 .git/config 覆盖");
       onRefresh();
       run(res.input);
@@ -201,7 +204,7 @@ export default function Resolver({
                     </div>
                     <div className="kv">
                       <span className="k">凭据作用域</span>
-                      <span className="v">{res.http_credential_url}（系统钥匙串隔离）</span>
+                      <span className="v">{res.http_credential_url}（{storeShort}隔离）</span>
                     </div>
                   </>
                 )}
@@ -238,7 +241,7 @@ export default function Resolver({
                         <>
                           {" "}
                           推拉时自动携带用户名 <span className="mono">{res.http_username}</span>{" "}
-                          从系统钥匙串取对应密码/Token。
+                          从{storeShort}取对应密码/Token。
                         </>
                       )}
                       {res.ssh_key && (

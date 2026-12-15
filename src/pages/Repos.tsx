@@ -11,7 +11,7 @@ import {
   copyText,
   initialOf,
 } from "../components/ui";
-import { normPath, prettyPath } from "../lib/path";
+import { ensureSlash, lookupRepoTag, normPath, pathTail, prettyPath } from "../lib/path";
 import { STATUS_META } from "../types";
 import type { RepoEntry, RepoStatus, Store, Tag } from "../types";
 
@@ -28,6 +28,7 @@ export default function Repos({
   store,
   repos,
   home,
+  platform,
   initialFilter = "all",
   scanning,
   onScan,
@@ -37,6 +38,7 @@ export default function Repos({
   store: Store;
   repos: RepoEntry[] | null;
   home: string;
+  platform: string;
   initialFilter?: "all" | RepoStatus;
   scanning: boolean;
   onScan: () => void;
@@ -61,7 +63,7 @@ export default function Repos({
 
   const tagById = (id: string): Tag | undefined => store.tags.find((t) => t.id === id);
   const tagOf = (repo: RepoEntry): Tag | undefined => {
-    const id = store.repo_tags[normPath(repo.path)];
+    const id = lookupRepoTag(store.repo_tags, repo.path, home);
     return id ? tagById(id) : undefined;
   };
   // 展开 ~ 后再比对，避免规则页用 ~/... 建的单仓库绑定在仓库页认不出来
@@ -97,24 +99,24 @@ export default function Repos({
   const tagCounts = useMemo(() => {
     const c: Record<string, number> = {};
     scoped.forEach((r) => {
-      const id = store.repo_tags[normPath(r.path)];
+      const id = lookupRepoTag(store.repo_tags, r.path, home);
       if (id) c[id] = (c[id] ?? 0) + 1;
     });
     return c;
-  }, [scoped, store.repo_tags]);
+  }, [scoped, store.repo_tags, home]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scoped.filter((r) => {
       if (filter !== "all" && r.status !== filter) return false;
-      if (tagFilter && store.repo_tags[normPath(r.path)] !== tagFilter) return false;
+      if (tagFilter && lookupRepoTag(store.repo_tags, r.path, home) !== tagFilter) return false;
       if (q) {
         const hay = `${r.path} ${r.remote ?? ""} ${r.current_email ?? ""} ${r.expected_label}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [scoped, filter, tagFilter, search, store.repo_tags]);
+  }, [scoped, filter, tagFilter, search, store.repo_tags, home]);
 
   const mismatchRows = useMemo(() => scoped.filter((r) => r.status === "mismatch"), [scoped]);
 
@@ -140,7 +142,7 @@ export default function Repos({
       await refresh();
       setFixing(null);
       setDetail(null);
-      const name = repo.path.split("/").slice(-1)[0];
+      const name = pathTail(repo.path, 1);
       const parts = [`已绑定 ${name}`];
       if (res.cleared_local > 0) parts.push("已清除本地覆盖");
       if (applyNowOpt) parts.push("配置已写入生效");
@@ -449,7 +451,7 @@ export default function Repos({
                           title={prettyPath(r.path, home)}
                           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                         >
-                          {r.path.split("/").slice(-2).join("/")}
+                          {pathTail(r.path, 2)}
                         </span>
                         {pinned && (
                           <Badge cls="prim">固定</Badge>
@@ -652,7 +654,7 @@ export default function Repos({
               ) : (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {store.tags.map((t) => {
-                    const on = store.repo_tags[normPath(detail.path)] === t.id;
+                    const on = lookupRepoTag(store.repo_tags, detail.path, home) === t.id;
                     return (
                       <button
                         key={t.id}
@@ -749,7 +751,11 @@ export default function Repos({
           }
         >
           <div className="muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
-            将置顶一条 <span className="mono">gitdir:{prettyPath(fixing.path, home)}/</span>{" "}
+            将置顶一条{" "}
+            <span className="mono">
+              {platform === "windows" ? "gitdir/i:" : "gitdir:"}
+              {ensureSlash(prettyPath(fixing.path, home))}
+            </span>{" "}
             单仓库规则，只影响这一个仓库。
           </div>
 

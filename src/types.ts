@@ -63,6 +63,7 @@ export interface Store {
 
 export interface Snapshot {
   store: Store;
+  platform: string;
   home: string;
   data_dir: string;
   git_version: string;

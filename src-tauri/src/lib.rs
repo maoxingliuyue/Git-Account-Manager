@@ -18,6 +18,7 @@ struct AppState {
 #[derive(Serialize)]
 struct Snapshot {
     store: Store,
+    platform: String,
     home: String,
     data_dir: String,
     git_version: String,
@@ -60,6 +61,7 @@ fn snapshot(state: tauri::State<AppState>) -> Snapshot {
     let plan = Applier::plan(&store, &state.home);
     Snapshot {
         store,
+        platform: gam_core::platform::os_name().to_string(),
         home: state.home.display().to_string(),
         data_dir: state.data_dir.display().to_string(),
         git_version: scan::git_version(),
@@ -70,6 +72,16 @@ fn snapshot(state: tauri::State<AppState>) -> Snapshot {
         pending_count: plan.changes.len(),
         conflicts: plan.conflicts,
     }
+}
+
+#[tauri::command]
+fn set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
+    let theme = match mode.as_str() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    window.set_theme(theme).map_err(|e| e.to_string())
 }
 
 // ---------------- 身份 ----------------
@@ -271,7 +283,8 @@ async fn scan_repos(state: tauri::State<'_, AppState>) -> Result<Vec<RepoEntry>,
 #[tauri::command]
 fn repo_detail(state: tauri::State<AppState>, path: String) -> RepoEntry {
     let s = state.store.lock().unwrap();
-    scan::repo_entry(&s, std::path::Path::new(&path))
+    let expanded = gam_core::resolver::expand_home(&path);
+    scan::repo_entry(&s, std::path::Path::new(&expanded))
 }
 
 #[tauri::command]
@@ -282,13 +295,14 @@ fn fix_repo(
     clear_local: Option<bool>,
     apply_now: Option<bool>,
 ) -> Result<FixResult, String> {
+    let expanded = gam_core::resolver::expand_home(&path);
     let mut cleared_local = 0;
     if clear_local.unwrap_or(true) {
-        cleared_local = scan::clear_local_identity(std::path::Path::new(&path)).unwrap_or(0);
+        cleared_local = scan::clear_local_identity(std::path::Path::new(&expanded)).unwrap_or(0);
     }
     let out = {
         let mut s = state.store.lock().unwrap();
-        scan::pin(&mut s, &path, &profile_id);
+        scan::pin(&mut s, &expanded, &profile_id);
         let cloned = s.clone();
         save(&state, &cloned)?;
         cloned
@@ -317,12 +331,13 @@ fn batch_fix_repos(
     let out = {
         let mut s = state.store.lock().unwrap();
         for item in &items {
+            let expanded = gam_core::resolver::expand_home(&item.path);
             if should_clear {
                 cleared_local +=
-                    scan::clear_local_identity(std::path::Path::new(&item.path)).unwrap_or(0);
+                    scan::clear_local_identity(std::path::Path::new(&expanded)).unwrap_or(0);
             }
             if !item.profile_id.is_empty() && s.profile(&item.profile_id).is_some() {
-                scan::pin(&mut s, &item.path, &item.profile_id);
+                scan::pin(&mut s, &expanded, &item.profile_id);
             }
         }
         let cloned = s.clone();
@@ -343,7 +358,8 @@ fn batch_fix_repos(
 
 #[tauri::command]
 fn clear_local_identity(path: String) -> Result<usize, String> {
-    scan::clear_local_identity(std::path::Path::new(&path))
+    let expanded = gam_core::resolver::expand_home(&path);
+    scan::clear_local_identity(std::path::Path::new(&expanded))
 }
 
 // ---------------- 标签 ----------------
@@ -381,13 +397,14 @@ fn set_repo_tag(
 ) -> Result<Store, String> {
     let mut s = state.store.lock().unwrap();
     let key = scan::norm_path(&path);
+    // 清除可能因大小写或斜杠风格差异残留的同路径旧键
+    s.repo_tags
+        .retain(|k, _| !gam_core::platform::path_eq(&scan::norm_path(k), &key));
     match tag_id {
         Some(id) if !id.trim().is_empty() => {
             s.repo_tags.insert(key, id);
         }
-        _ => {
-            s.repo_tags.remove(&key);
-        }
+        _ => {}
     }
     let out = s.clone();
     save(&state, &out)?;
@@ -400,7 +417,11 @@ fn set_repo_tag(
 fn ignore_repo(state: tauri::State<AppState>, path: String) -> Result<Store, String> {
     let mut s = state.store.lock().unwrap();
     let key = scan::norm_path(&path);
-    if !s.ignored_repos.iter().any(|p| scan::norm_path(p) == key) {
+    if !s
+        .ignored_repos
+        .iter()
+        .any(|p| gam_core::platform::path_eq(&scan::norm_path(p), &key))
+    {
         s.ignored_repos.push(key);
     }
     let out = s.clone();
@@ -412,7 +433,8 @@ fn ignore_repo(state: tauri::State<AppState>, path: String) -> Result<Store, Str
 fn unignore_repo(state: tauri::State<AppState>, path: String) -> Result<Store, String> {
     let mut s = state.store.lock().unwrap();
     let key = scan::norm_path(&path);
-    s.ignored_repos.retain(|p| scan::norm_path(p) != key);
+    s.ignored_repos
+        .retain(|p| !gam_core::platform::path_eq(&scan::norm_path(p), &key));
     let out = s.clone();
     save(&state, &out)?;
     Ok(out)
@@ -546,7 +568,12 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
             std::fs::create_dir_all(&data_dir).ok();
-            let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("."));
+            // 与 Git for Windows 保持一致：若用户显式设置了 HOME 且目录存在，优先使用 HOME，否则用系统 home_dir
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+                .or_else(|| app.path().home_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
             let file = StoreFile::new(&data_dir);
 
             let store = if file.path().exists() {
@@ -567,6 +594,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            set_window_theme,
             save_profile,
             duplicate_profile,
             delete_profile,
